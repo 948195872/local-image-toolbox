@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Local Image Toolbox — compress, resize &amp; convert images privately</title>
+<meta name="description" content="Compress, resize and convert JPG/PNG/WebP images entirely in your browser. Files never leave your device. 图片压缩、改尺寸、转格式，全部本地处理不上传。">
+<style>
+  :root { color-scheme: light dark; --accent:#2563eb; --card:rgba(127,127,127,.12); }
+  body { font-family: system-ui, sans-serif; max-width: 880px; margin: 0 auto; padding: 24px 16px 48px; line-height:1.5; }
+  h1 { margin-bottom: 4px; } .sub { opacity:.75; margin-top:0; }
+  #drop { border:2px dashed rgba(127,127,127,.6); border-radius:16px; padding:44px 16px; text-align:center; cursor:pointer; }
+  #drop.over { border-color:var(--accent); background:var(--card); }
+  .grid { display:grid; grid-template-columns: repeat(auto-fit,minmax(160px,1fr)); gap:12px; margin:20px 0; }
+  label { display:block; font-size:.85em; opacity:.85; margin-bottom:4px; }
+  input, select { width:100%; padding:8px; box-sizing:border-box; font-size:1em; }
+  button { padding:10px 18px; font-size:1em; cursor:pointer; }
+  .primary { background:var(--accent); color:#fff; border:none; border-radius:8px; }
+  .item { display:flex; gap:14px; align-items:center; background:var(--card); border-radius:12px; padding:12px; margin:10px 0; }
+  .item img { width:64px; height:64px; object-fit:cover; border-radius:8px; }
+  .item .meta { flex:1; min-width:0; } .item .name { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .save { color:#16a34a; font-weight:700; }
+  footer { margin-top:32px; font-size:.9em; opacity:.75; }
+</style>
+</head>
+<body>
+<h1>Local Image Toolbox</h1>
+<p class="sub">Compress, resize &amp; convert images — <b>files never leave your device</b>.
+图片压缩 / 改尺寸 / 转格式，全部在浏览器本地处理，不上传、不注册、不要会员。</p>
+
+<div id="drop">📷 Drop images here or click to choose<br>把图片拖到这里，或点击选择（可多选）</div>
+<input id="file" type="file" accept="image/*" multiple hidden>
+
+<div class="grid">
+  <div><label>Output format 输出格式</label>
+    <select id="format"><option value="image/jpeg">JPEG</option><option value="image/webp">WebP</option><option value="image/png">PNG</option></select></div>
+  <div><label>Quality 质量 <span id="qlabel">80</span>%</label>
+    <input id="quality" type="range" min="10" max="100" value="80"></div>
+  <div><label>Max width 最大宽度 (px, 0=不限)</label><input id="maxw" type="number" value="1920" min="0"></div>
+  <div><label>Max height 最大高度 (px, 0=不限)</label><input id="maxh" type="number" value="0" min="0"></div>
+</div>
+
+<button class="primary" id="process">Compress all 全部压缩</button>
+<button id="downloadAll" disabled>Download all 全部下载</button>
+<div id="list"></div>
+
+<footer>
+  Everything runs locally with the Canvas API — close the tab and your images are gone.
+  JPEG has no transparency (transparent areas become white); PNG ignores the quality slider.
+  全部本地处理，关掉页面图片即消失。JPEG 不支持透明（透明处变白），PNG 不受质量滑杆影响。
+</footer>
+
+<script src="toolbox.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+let items = []; // {file, url, width, height, outBlob, outUrl, outName}
+
+$("drop").addEventListener("click", () => $("file").click());
+$("file").addEventListener("change", (e) => addFiles(e.target.files));
+["dragover", "dragenter"].forEach((ev) => $("drop").addEventListener(ev, (e) => {
+  e.preventDefault(); $("drop").classList.add("over");
+}));
+["dragleave", "drop"].forEach((ev) => $("drop").addEventListener(ev, (e) => {
+  e.preventDefault(); $("drop").classList.remove("over");
+}));
+$("drop").addEventListener("drop", (e) => addFiles(e.dataTransfer.files));
+$("quality").addEventListener("input", () => $("qlabel").textContent = $("quality").value);
+
+async function addFiles(fileList) {
+  for (const file of fileList) {
+    if (!file.type.startsWith("image/")) continue;
+    const url = URL.createObjectURL(file);
+    const img = await loadImage(url);
+    items.push({ file, url, width: img.naturalWidth, height: img.naturalHeight });
+  }
+  render();
+}
+
+function loadImage(url) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = url;
+  });
+}
+
+async function processOne(item) {
+  const img = await loadImage(item.url);
+  const { width, height } = Toolbox.fitDimensions(
+    item.width, item.height, +$("maxw").value, +$("maxh").value);
+  const canvas = document.createElement("canvas");
+  canvas.width = width; canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if ($("format").value === "image/jpeg") {
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, width, height);
+  }
+  ctx.drawImage(img, 0, 0, width, height);
+  const blob = await new Promise((resolve) =>
+    canvas.toBlob(resolve, $("format").value, +$("quality").value / 100));
+  item.outBlob = blob;
+  item.outUrl = URL.createObjectURL(blob);
+  item.outName = Toolbox.outputFilename(item.file.name, $("format").value);
+  item.outWidth = width; item.outHeight = height;
+}
+
+$("process").addEventListener("click", async () => {
+  for (const item of items) await processOne(item);
+  $("downloadAll").disabled = !items.some((i) => i.outBlob);
+  render();
+});
+
+$("downloadAll").addEventListener("click", () => {
+  items.filter((i) => i.outBlob).forEach((item, idx) => {
+    setTimeout(() => download(item), idx * 350);
+  });
+});
+
+function download(item) {
+  const a = document.createElement("a");
+  a.href = item.outUrl; a.download = item.outName; a.click();
+}
+
+function render() {
+  $("list").innerHTML = items.map((item, idx) => {
+    let result = "";
+    if (item.outBlob) {
+      const save = Toolbox.savingsPercent(item.file.size, item.outBlob.size);
+      result = ` → <b>${Toolbox.formatBytes(item.outBlob.size)}</b> ` +
+        `<span class="save">${save >= 0 ? "−" + save + "%" : "+" + (-save) + "%"}</span>` +
+        ` · ${item.outWidth}×${item.outHeight} ` +
+        `<button data-dl="${idx}">Download 下载</button>`;
+    }
+    return `<div class="item"><img src="${item.url}" alt="">` +
+      `<div class="meta"><div class="name">${item.file.name}</div>` +
+      `<div>${Toolbox.formatBytes(item.file.size)} · ${item.width}×${item.height}${result}</div></div></div>`;
+  }).join("");
+  document.querySelectorAll("[data-dl]").forEach((btn) =>
+    btn.addEventListener("click", () => download(items[+btn.dataset.dl])));
+}
+</script>
+</body>
+</html>
